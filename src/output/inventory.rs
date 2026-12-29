@@ -143,12 +143,6 @@ impl InventoryRenderer {
         };
         let marker = match &entry.status {
             LoadStatus::Parsed => String::new(),
-            LoadStatus::Unsupported { reason } => {
-                format!(
-                    "  {}",
-                    self.paint(format!("[{reason}]"), Style::new().yellow())
-                )
-            }
             LoadStatus::Skipped { reason } => format!(
                 "  {}",
                 self.paint(format!("[skipped: {reason}]"), Style::new().red())
@@ -208,7 +202,6 @@ pub fn warnings(loaded: &[LoadedConfig]) -> Vec<String> {
             let path = entry.config.path.display();
             match &entry.status {
                 LoadStatus::Parsed => None,
-                LoadStatus::Unsupported { reason } => Some(format!("{path}: {reason}")),
                 LoadStatus::Skipped { reason } => Some(format!("{path}: {reason}")),
             }
         })

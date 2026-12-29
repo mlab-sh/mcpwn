@@ -151,6 +151,25 @@ impl ServerManifest {
         }
     }
 
+    /// Replace every credential the launch configuration carries.
+    ///
+    /// All `env` values go, not only the ones that look like secrets: which
+    /// variables are set is worth printing, what they hold never is.
+    pub fn redact(&mut self) {
+        use crate::analysis::config::{redact, redact_argument, redact_userinfo};
+        match self.transport.as_mut() {
+            Some(Transport::Stdio { args, env, .. }) => {
+                env.values_mut().for_each(|value| *value = redact(value));
+                for i in 0..args.len() {
+                    let previous = i.checked_sub(1).map(|p| args[p].clone());
+                    args[i] = redact_argument(previous.as_deref(), &args[i]);
+                }
+            }
+            Some(Transport::Http { url }) => *url = redact_userinfo(url),
+            _ => {}
+        }
+    }
+
     pub fn tool_ref(&self, tool: &ToolManifest) -> ToolRef {
         ToolRef::new(&self.name, &tool.name)
     }

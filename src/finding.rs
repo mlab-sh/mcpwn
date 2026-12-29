@@ -203,6 +203,14 @@ impl Span {
     }
 }
 
+/// A line in a file, for findings about something that has lines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Location {
+    pub path: String,
+    /// Counted from 1.
+    pub line: usize,
+}
+
 /// A single security observation about one or more MCP tools.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -226,6 +234,9 @@ pub struct Finding {
     /// empty: their subject already names the server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// Where in a file it was found. Set for skills; a server has no lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
     /// For [`Category::ToxicFlow`]: the ordered source -> ingest -> sink chain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<FlowChain>,
@@ -254,6 +265,7 @@ impl Finding {
                 message: String::new(),
                 subjects: Vec::new(),
                 server: None,
+                location: None,
                 flow: None,
                 evidence: Vec::new(),
                 remediation: None,
@@ -302,6 +314,14 @@ impl FindingBuilder {
     /// Attach the finding to a server rather than to a tool.
     pub fn server(mut self, server: impl Into<String>) -> Self {
         self.finding.server = Some(server.into());
+        self
+    }
+
+    pub fn location(mut self, path: impl Into<String>, line: usize) -> Self {
+        self.finding.location = Some(Location {
+            path: path.into(),
+            line,
+        });
         self
     }
 

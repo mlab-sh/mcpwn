@@ -284,19 +284,82 @@ fn unknown_client_falls_back_to_trying_every_root_key() {
 
 // --- error paths ------------------------------------------------------------
 
+const CODEX_CONFIG: &str = r#"
+model = "gpt-5"
+
+[mcp_servers.docs]
+command = "npx"
+args = ["-y", "docs-mcp"]
+env = { GITHUB_TOKEN = "ghp_0123456789abcdefghijABCDEFGHIJ" }
+
+[mcp_servers.remote]
+url = "http://mcp.internal.corp/mcp"
+"#;
+
+const CONTINUE_YAML: &str = "\
+name: my-assistant
+mcpServers:
+  - name: notion
+    command: npx
+    args: [-y, notion-mcp]
+    env:
+      API_TOKEN: ghp_0123456789abcdefghijABCDEFGHIJ
+  - name: remote
+    type: streamable-http
+    url: http://mcp.internal.corp/mcp
+";
+
+/// The same checks as for JSON, whichever format declared the server.
 #[test]
-fn toml_and_yaml_are_detected_but_reported_as_unsupported() {
-    let tmp = TempDir::new("unsupported");
-    tmp.write(".continue/config.yaml", "mcpServers:\n  - name: x\n");
+fn codex_toml_and_continue_yaml_are_audited_like_json() {
+    for (path, raw, client) in [
+        (".codex/config.toml", CODEX_CONFIG, Client::Codex),
+        (".continue/config.yaml", CONTINUE_YAML, Client::Continue),
+    ] {
+        let tmp = TempDir::new("formats");
+        tmp.write(path, raw);
+        let loaded = loading::load_all(&discovery::discover_project(tmp.path()));
+        assert_eq!(loaded.len(), 1, "{path}");
+        assert_eq!(loaded[0].config.client, client);
+        assert_eq!(loaded[0].status, LoadStatus::Parsed);
+
+        let servers = loading::servers_of(&loaded);
+        assert_eq!(servers.len(), 2, "{path}: {servers:#?}");
+        let report = mcpwn::Analyzer::new().analyze(&servers);
+        for rule in ["MCPWN-CFG-001", "MCPWN-CFG-002", "MCPWN-CFG-003"] {
+            assert!(
+                report.findings.iter().any(|f| f.id.as_str() == rule),
+                "{path}: {rule} did not fire"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_malformed_toml_or_yaml_names_the_line_hides_the_content_and_stops_nothing() {
+    let tmp = TempDir::new("malformed");
+    tmp.write(
+        ".codex/config.toml",
+        "[mcp_servers.a]\ncommand = \"x\"\nenv = { T = \"ghp_leakedleakedleaked\"\nz = = 1\n",
+    );
+    tmp.write(
+        ".continue/config.yaml",
+        "mcpServers:\n  - name: x\n   env: [ghp_leakedleakedleaked\n",
+    );
+    tmp.write(".vscode/mcp.json", VSCODE_CONFIG);
 
     let loaded = loading::load_all(&discovery::discover_project(tmp.path()));
-    assert_eq!(loaded.len(), 1);
-
-    match &loaded[0].status {
-        LoadStatus::Unsupported { reason } => assert!(reason.contains("yaml")),
-        other => panic!("expected Unsupported, got {other:?}"),
+    assert_eq!(loaded.len(), 3);
+    for entry in loaded.iter().filter(|l| l.config.client != Client::VsCode) {
+        match &entry.status {
+            LoadStatus::Skipped { reason } => {
+                assert!(reason.contains("line "), "{reason}");
+                assert!(!reason.contains("ghp_"), "{reason}");
+            }
+            other => panic!("expected Skipped, got {other:?}"),
+        }
     }
-    assert!(loaded[0].servers.is_empty());
+    assert_eq!(loading::servers_of(&loaded).len(), 3);
 }
 
 #[test]

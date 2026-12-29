@@ -21,8 +21,17 @@ pub struct ScanMeta {
     /// Number of resources seen, templates included.
     #[serde(default)]
     pub resources: usize,
+    /// Number of skills audited, and of files read in them. `mcpwn skill` only.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub skills: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub files: usize,
     /// Version of mcpwn that produced the report.
     pub scanner_version: String,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 impl ScanMeta {
@@ -33,6 +42,8 @@ impl ScanMeta {
             tools: 0,
             prompts: 0,
             resources: 0,
+            skills: 0,
+            files: 0,
             scanner_version: crate::VERSION.to_owned(),
         }
     }

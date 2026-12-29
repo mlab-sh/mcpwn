@@ -21,7 +21,7 @@ use mcpwn::policy::{Policy, DEFAULT_POLICY_FILE};
 use mcpwn::recon::{Prober, ServerProbe};
 use mcpwn::{
     discovery, enumerate, loading, Analyzer, AnalyzerConfig, DiscoveredConfig, EnumeratedServer,
-    LoadedConfig, Report, StaticEnumerator,
+    LoadedConfig, Report, ServerManifest, StaticEnumerator,
 };
 
 /// Static, offline security scanner for MCP servers.
@@ -50,6 +50,13 @@ pub enum Command {
     View(ViewArgs),
     /// Scan MCP server configs for dangerous tool definitions.
     Scan(ScanArgs),
+    /// Audit Agent Skills: SKILL.md and every file that ships with it.
+    ///
+    /// Reads files and nothing else: no script is run, no link is followed.
+    Skill(SkillArgs),
+    /// List the MCP servers this machine declares, as JSON that holds no
+    /// credential. Offline. For an MDM or EDR to run on a fleet.
+    Inventory(InventoryArgs),
     /// Explain a rule id, e.g. `mcpwn explain MCPWN-CAP-001`. Without one,
     /// lists every rule mcpwn can emit.
     Explain(ExplainArgs),
@@ -200,6 +207,46 @@ pub struct ScanArgs {
     pub format: Format,
 }
 
+#[derive(Debug, clap::Args)]
+pub struct InventoryArgs {
+    /// Home folder to look in. Repeatable. Defaults to the current user's.
+    #[arg(long, value_name = "DIR")]
+    pub home: Vec<PathBuf>,
+
+    /// Look in every home folder of the machine. Needs the rights to read them.
+    #[arg(long, conflicts_with = "home")]
+    pub all_users: bool,
+
+    /// Name of this machine in your own records, copied to the output.
+    #[arg(long, value_name = "ID")]
+    pub device: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct SkillArgs {
+    /// A skill folder, or a folder of skills.
+    #[arg(value_name = "PATH", required = true)]
+    pub paths: Vec<PathBuf>,
+
+    /// Path to the policy file. Defaults to `mcpwn.toml` in the working
+    /// directory, and is simply absent if there is none.
+    #[arg(long, value_name = "PATH")]
+    pub policy: Option<PathBuf>,
+
+    /// Ignore any policy file that would otherwise be picked up.
+    #[arg(long, conflicts_with = "policy")]
+    pub no_policy: bool,
+
+    /// Lowest severity that makes the audit exit non-zero. Overrides the policy
+    /// file. Findings below it are still reported.
+    #[arg(long, value_name = "SEVERITY")]
+    pub fail_on: Option<SeverityArg>,
+
+    /// Output format.
+    #[arg(short, long, value_enum, default_value_t = Format::Terminal)]
+    pub format: Format,
+}
+
 /// Severity as a command-line value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 #[value(rename_all = "lowercase")]
@@ -260,6 +307,8 @@ impl Cli {
             Command::Discover(args) => self.discover(args),
             Command::View(args) => self.view(args),
             Command::Scan(args) => self.scan(args),
+            Command::Skill(args) => self.skill(args),
+            Command::Inventory(args) => self.inventory(args),
             Command::Explain(args) => self.explain(args),
             Command::Diff(args) => self.diff(args),
             Command::Audit(args) => audit::run(self, args),
@@ -275,7 +324,11 @@ impl Cli {
     /// its output is an inventory rather than a security report, and it never
     /// returns the findings exit code. `scan` reuses the exact same two steps.
     fn discover(&self, args: &DiscoverArgs) -> Result<i32> {
-        let (loaded, servers) = collect(&Source::Configs(&args.paths), Vec::new())?;
+        let (mut loaded, mut servers) = collect(&Source::Configs(&args.paths), Vec::new())?;
+        for entry in &mut loaded {
+            entry.servers.iter_mut().for_each(ServerManifest::redact);
+        }
+        redact(&mut servers);
 
         let mut stdout = io::stdout().lock();
         match args.format {
@@ -306,8 +359,13 @@ impl Cli {
             Source::Endpoints(&args.url)
         };
         let headers = enumerate::parse_headers(&args.headers)?;
-        let (loaded, enumerated) = collect(&source, headers.clone())?;
-        let probes = probe(args.probe, &enumerated, headers);
+        let (loaded, mut enumerated) = collect(&source, headers.clone())?;
+        let mut probes = probe(args.probe, &enumerated, headers);
+        redact(&mut enumerated);
+        // Same treatment, so a probe still matches its server.
+        for probe in &mut probes {
+            probe.endpoint = mcpwn::analysis::config::redact_userinfo(&probe.endpoint);
+        }
 
         let mut stdout = io::stdout().lock();
         match args.format {
@@ -337,7 +395,7 @@ impl Cli {
             Source::Endpoints(&args.url)
         };
         let headers = enumerate::parse_headers(&args.headers)?;
-        let (loaded, enumerated) = collect(&source, headers.clone())?;
+        let (loaded, mut enumerated) = collect(&source, headers.clone())?;
         let servers: Vec<_> = enumerated.iter().map(|e| e.server.clone()).collect();
         let probes = probe(args.probe, &enumerated, headers);
 
@@ -379,6 +437,8 @@ impl Cli {
             .map(Into::into)
             .unwrap_or_else(|| policy.fail_on());
 
+        // Only now: the checks and the probes needed the real values.
+        redact(&mut enumerated);
         let mut stdout = io::stdout().lock();
         self.emit_report(&report, &enumerated, args.format, &mut stdout)?;
         if args.format == Format::Terminal {
@@ -394,6 +454,48 @@ impl Cli {
         // are how a policy file rots into a blindfold.
         self.report_policy_effect(&effect);
         self.write_lock(args, &lock_path, existing, &observed)?;
+
+        let failing = report.max_severity().is_some_and(|worst| worst >= fail_on);
+        Ok(if failing { exit::FINDINGS } else { exit::CLEAN })
+    }
+
+    fn inventory(&self, args: &InventoryArgs) -> Result<i32> {
+        use mcpwn::discovery::HomeLayout;
+
+        let homes = if args.all_users {
+            mcpwn::inventory::all_homes()
+        } else {
+            args.home.clone()
+        };
+        let layouts: Vec<HomeLayout> = if homes.is_empty() && !args.all_users {
+            HomeLayout::from_env().into_iter().collect()
+        } else {
+            homes.into_iter().map(HomeLayout::rooted_at).collect()
+        };
+        if layouts.is_empty() {
+            anyhow::bail!("no home folder to look in; name one with --home");
+        }
+        let inventory = mcpwn::inventory::collect(&layouts, args.device.clone());
+
+        let mut stdout = io::stdout().lock();
+        writeln!(stdout, "{}", serde_json::to_string_pretty(&inventory)?)?;
+        stdout.flush()?;
+        Ok(exit::CLEAN)
+    }
+
+    fn skill(&self, args: &SkillArgs) -> Result<i32> {
+        let mut report = mcpwn::skill::scan(&args.paths)?;
+        let policy = self.read_policy(args.policy.as_deref(), args.no_policy)?;
+        let effect = policy.apply(&mut report);
+        let fail_on = args
+            .fail_on
+            .map(Into::into)
+            .unwrap_or_else(|| policy.fail_on());
+
+        let mut stdout = io::stdout().lock();
+        self.emit(&report, args.format, &mut stdout)?;
+        stdout.flush()?;
+        self.report_policy_effect(&effect);
 
         let failing = report.max_severity().is_some_and(|worst| worst >= fail_on);
         Ok(if failing { exit::FINDINGS } else { exit::CLEAN })
@@ -647,7 +749,7 @@ impl Cli {
         }
     }
 
-    /// Unreadable, invalid or not-yet-parseable files are reported on stderr and
+    /// Unreadable or invalid files are reported on stderr and
     /// never abort the run.
     fn emit_warnings(&self, loaded: &[LoadedConfig], servers: &[EnumeratedServer]) {
         let warnings = mcpwn::output::inventory::warnings(loaded)
@@ -687,7 +789,11 @@ impl Source<'_> {
                 .map(|p| p.display().to_string())
                 .collect::<Vec<_>>()
                 .join(", "),
-            Source::Endpoints(urls) => urls.join(", "),
+            Source::Endpoints(urls) => urls
+                .iter()
+                .map(|url| mcpwn::analysis::config::redact_userinfo(url))
+                .collect::<Vec<_>>()
+                .join(", "),
         }
     }
 }
@@ -732,6 +838,12 @@ fn collect(
 
     let enumerator = StaticEnumerator::new().headers(headers);
     Ok((loaded, enumerator.enumerate_all(servers)))
+}
+
+/// Strip credentials before anything is printed. JSON output is the one that
+/// gets archived as a CI artifact, so it needs this most.
+fn redact(servers: &mut [EnumeratedServer]) {
+    servers.iter_mut().for_each(|entry| entry.server.redact());
 }
 
 /// Run the read-only reconnaissance pass, when asked for.

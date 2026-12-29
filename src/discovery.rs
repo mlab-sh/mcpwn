@@ -95,13 +95,6 @@ impl ConfigFormat {
         }
     }
 
-    /// Whether [`crate::loading`] can parse this format yet.
-    ///
-    /// Only JSON in v1: see the module docs of [`crate::loading`].
-    pub fn is_supported(self) -> bool {
-        matches!(self, ConfigFormat::Json)
-    }
-
     fn from_path(path: &Path) -> Option<Self> {
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
             "json" | "jsonc" => Some(ConfigFormat::Json),
@@ -179,7 +172,9 @@ impl HomeLayout {
         })
     }
 
-    /// A layout rooted entirely at `home`, for tests.
+    /// A layout rooted entirely at `home`, whatever the environment says: for
+    /// another user's home, and for tests. It names every platform's folders;
+    /// the ones that do not exist are dropped by discovery.
     pub fn rooted_at(home: impl Into<PathBuf>) -> Self {
         let home: PathBuf = home.into();
         Self {
@@ -320,6 +315,12 @@ pub fn project_candidates(root: &Path) -> Vec<DiscoveredConfig> {
             Client::Windsurf,
             Scope::Project,
             ConfigFormat::Json,
+        ),
+        DiscoveredConfig::new(
+            root.join(".codex").join("config.toml"),
+            Client::Codex,
+            Scope::Project,
+            ConfigFormat::Toml,
         ),
     ];
 

@@ -34,6 +34,7 @@ unicode-script = "0.5.8"
 unicode-normalization = "0.1.25"
 sha2 = "0.11.0"
 toml = "1.1.4"
+yaml-rust2 = { version = "0.13.2", default-features = false }
 
 [profile.release]
 lto = "thin"

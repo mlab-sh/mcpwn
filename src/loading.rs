@@ -18,11 +18,8 @@
 //! and Zed: a scanner that reports "nothing to see here" on a config it simply
 //! failed to read is worse than one that errors.
 //!
-//! # v1 limits
-//!
-//! Only JSON is parsed. TOML (Codex) and YAML (Continue) files are discovered
-//! and reported as [`LoadStatus::Unsupported`] with a warning; they are never a
-//! hard error. Adding them is a parser and a dependency, not a redesign.
+//! JSON, TOML and YAML all become one [`Value`] first, so everything past
+//! [`parse`] is the same code whatever the client writes.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -30,7 +27,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::discovery::{Client, DiscoveredConfig};
+use crate::discovery::{Client, ConfigFormat, DiscoveredConfig};
 use crate::manifest::{ServerManifest, ToolManifest, Transport};
 
 /// What happened when a discovered config was loaded.
@@ -39,8 +36,6 @@ use crate::manifest::{ServerManifest, ToolManifest, Transport};
 pub enum LoadStatus {
     /// Parsed; `servers` is authoritative.
     Parsed,
-    /// Format recognised but no parser yet (TOML, YAML). Not an error.
-    Unsupported { reason: String },
     /// Read or parse failed. The file is skipped, the scan continues.
     Skipped { reason: String },
 }
@@ -80,16 +75,6 @@ pub fn load_all(configs: &[DiscoveredConfig]) -> Vec<LoadedConfig> {
 
 /// Load one discovered config.
 pub fn load(config: &DiscoveredConfig) -> LoadedConfig {
-    if !config.format.is_supported() {
-        return LoadedConfig::new(
-            config.clone(),
-            LoadStatus::Unsupported {
-                reason: format!("{} parsing is not implemented yet", config.format),
-            },
-            Vec::new(),
-        );
-    }
-
     let raw = match std::fs::read_to_string(&config.path) {
         Ok(raw) => raw,
         Err(err) => {
@@ -103,7 +88,7 @@ pub fn load(config: &DiscoveredConfig) -> LoadedConfig {
         }
     };
 
-    match parse_json(&raw, config.client, &config.path) {
+    match parse(&raw, config.format, config.client, &config.path) {
         Ok(servers) => LoadedConfig::new(config.clone(), LoadStatus::Parsed, servers),
         Err(err) => LoadedConfig::new(
             config.clone(),
@@ -142,23 +127,54 @@ fn root_keys(client: Client) -> &'static [&'static str] {
         }
         Client::VsCode => &["servers"],
         Client::Zed => &["context_servers"],
-        // Codex is TOML and never reaches the JSON parser; listed for completeness.
         Client::Codex => &["mcp_servers"],
         Client::Unknown => &["mcpServers", "servers", "context_servers", "mcp_servers"],
     }
 }
 
+/// Parse a client config into server manifests.
+///
+/// Errors say where the file is broken and never quote it: a config holds
+/// credentials, and the message ends up in terminals and CI logs.
+pub fn parse(
+    raw: &str,
+    format: ConfigFormat,
+    client: Client,
+    origin: &Path,
+) -> crate::Result<Vec<ServerManifest>> {
+    let doc = match format {
+        ConfigFormat::Json => serde_json::from_str(raw)?,
+        ConfigFormat::Toml => toml::from_str(raw).map_err(|err| {
+            let start = err.span().map_or(0, |span| span.start);
+            let line = 1 + raw.bytes().take(start).filter(|b| *b == b'\n').count();
+            crate::Error::manifest(format!("toml, line {line}: {}", err.message()))
+        })?,
+        ConfigFormat::Yaml => crate::yaml::parse(raw)
+            .map_err(|message| crate::Error::manifest(format!("yaml, {message}")))?,
+    };
+    servers_from_doc(&doc, client, origin)
+}
+
 /// Parse a JSON client config into server manifests.
 pub fn parse_json(raw: &str, client: Client, origin: &Path) -> crate::Result<Vec<ServerManifest>> {
-    let doc: Value = serde_json::from_str(raw)?;
+    parse(raw, ConfigFormat::Json, client, origin)
+}
+
+fn servers_from_doc(
+    doc: &Value,
+    client: Client,
+    origin: &Path,
+) -> crate::Result<Vec<ServerManifest>> {
     let origin = origin.display().to_string();
 
-    let Some(node) = find_servers_node(&doc, client) else {
+    let Some(node) = find_servers_node(doc, client) else {
         // A config with no server block is valid: a user may have emptied it.
         return Ok(Vec::new());
     };
 
     match node {
+        // `mcpServers:` with nothing under it, in YAML.
+        Value::Null => Ok(Vec::new()),
         // Every client but Continue: an object keyed by server name.
         Value::Object(map) => Ok(map
             .iter()

@@ -25,6 +25,7 @@ pub mod enumerate;
 pub mod error;
 pub mod explain;
 pub mod finding;
+pub mod inventory;
 pub mod loading;
 pub mod lock;
 pub mod manifest;
@@ -32,6 +33,8 @@ pub mod output;
 pub mod policy;
 pub mod recon;
 pub mod report;
+pub mod skill;
+mod yaml;
 
 pub use analysis::capabilities::{Capability, CapabilityCheck};
 pub use analysis::check::{GlobalCheck, ScanContext, ServerCheck, ToolCheck, ToolContext};
@@ -48,7 +51,7 @@ pub use discovery::{Client, ConfigFormat, DiscoveredConfig, Scope};
 pub use enumerate::{EnumeratedServer, Enumeration, StaticEnumerator};
 pub use error::{Error, Result};
 pub use explain::RuleDoc;
-pub use finding::{Category, Confidence, Evidence, Finding, FindingId, Severity, Span};
+pub use finding::{Category, Confidence, Evidence, Finding, FindingId, Location, Severity, Span};
 pub use loading::{LoadStatus, LoadedConfig};
 pub use lock::{Lock, LockedServer, LockedTool, ServerId, ToolChange};
 pub use manifest::{

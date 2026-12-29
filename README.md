@@ -16,7 +16,7 @@ target.
 mcpwn is published for security research, education, and testing systems you are
 entitled to test.
 
-`discover`, `view` and `scan` only read. `mcpwn audit` launches processes and
+`discover`, `view`, `scan`, `skill` and `inventory` only read. `mcpwn audit` launches processes and
 calls tools on a live server, which **acts on it**: it creates, sends, writes and
 spends whatever the tools it is allowed to call do. Point it only at systems you
 own or have written permission to assess. Having that permission is your
@@ -67,6 +67,18 @@ mcpwn scan ./my-repo
 mcpwn scan --url https://example.com/mcp -H "Authorization: Bearer $TOKEN"
 ```
 
+Audit Agent Skills, one folder or a folder of them:
+
+```bash
+mcpwn skill ~/.claude/skills
+```
+
+List what this machine declares, as JSON without credentials:
+
+```bash
+mcpwn inventory
+```
+
 Record a baseline so later scans can tell you what changed:
 
 ```bash
@@ -83,7 +95,7 @@ Exit codes: `0` clean, `1` findings at or above the threshold, `2` error.
 
 ## What it detects
 
-36 rules. `mcpwn explain` lists them all; `mcpwn explain <ID>` gives the detail.
+43 rules. `mcpwn explain` lists them all; `mcpwn explain <ID>` gives the detail.
 
 | Family | Rules | What |
 |---|---|---|
@@ -94,6 +106,7 @@ Exit codes: `0` clean, `1` findings at or above the threshold, `2` error.
 | Shadowing | `MCPWN-SHA-001..003` | Colliding tool names, look-alike names, a server giving instructions about another server's tool |
 | Toxic flow | `MCPWN-FLOW-001` | An ingest, a source and a sink coexisting in one environment |
 | Reconnaissance | `MCPWN-NET-001..006` | Needs `--probe`: unenforced credentials, missing auth discovery, deprecated transport, plaintext downgrade, unvalidated protocol and headers |
+| Skills | `MCPWN-SKL-001..007` | `mcpwn skill` only: hidden or hostile instructions, download-and-execute, credential reads, outbound sends, files that could not be read |
 | Confirmed defects | `MCPWN-ACT-001..008` | `mcpwn audit` only: path traversal, command injection, SQL injection, SSRF, session fixation, header injection, crash and error leaks under malformed input |
 
 ## Probing an endpoint
@@ -126,6 +139,42 @@ mcpwn scan                  # compare against it
 mcpwn scan --update-lock    # accept the changes, after reviewing them
 mcpwn diff old.lock mcp.lock
 ```
+
+## Auditing skills
+
+A skill is a folder with a `SKILL.md` and the files that ship with it. It is
+installed like a package and read like a prompt, so `mcpwn skill` reads both
+sides: the text for instructions a person would not see, the scripts for what
+they download, read and send. Each finding gives the file and the line.
+
+```bash
+mcpwn skill ./my-skill --fail-on high
+```
+
+Nothing in the skill is run, no link inside it is followed and nothing goes out
+on the network. `--format`, `--policy` and `--fail-on` work as they do for
+`scan`; the scope to name in a policy is `my-skill/scripts/run.sh`.
+
+These are pattern checks. A clean result means nothing known was found, not that
+the skill is safe.
+
+## Inventory for a fleet
+
+`mcpwn inventory` prints the MCP servers declared on a machine, for an MDM or an
+EDR to run on every workstation and collect.
+
+```bash
+mcpwn inventory --all-users --device "$SERIAL"
+```
+
+It is offline: no server is contacted or launched. The output is built from a
+fixed list of fields rather than cleaned up afterwards: client, config path,
+server name, program, package, the *names* of environment variables, the origin
+of a URL, and rule ids. Arguments, values and URL paths never leave the machine.
+Server and user names do, so treat the result as internal data.
+
+A config with `"parsed": false` could not be read. Its empty server list says
+nothing.
 
 ## In CI
 
@@ -217,8 +266,12 @@ Claude Desktop, Cursor, Windsurf, Continue, Zed, Codex, VS Code. Global
 locations are searched by default; a path argument searches project-level
 dotfolders instead.
 
-Only JSON configs are parsed. TOML (Codex) and YAML (Continue) files are
-discovered and listed, but reported as not yet parseable.
+JSON, TOML (Codex) and YAML (Continue) configs all go through the same checks. A
+malformed file is reported with its line and skipped; the rest of the scan
+continues.
+
+No output prints a credential: `env` values, credential arguments and userinfo
+in URLs are redacted in every format, JSON included.
 
 ## Limits
 

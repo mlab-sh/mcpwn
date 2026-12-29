@@ -74,6 +74,13 @@ impl TerminalRenderer {
             crate::VERSION,
             self.paint(target, Style::new().dimmed())
         )?;
+        if report.meta.skills > 0 {
+            return writeln!(
+                out,
+                "{} skill(s), {} file(s) analysed",
+                report.meta.skills, report.meta.files
+            );
+        }
         writeln!(
             out,
             "{} server(s), {} analysed",
@@ -85,9 +92,10 @@ impl TerminalRenderer {
     fn finding<W: Write>(&self, finding: &Finding, out: &mut W) -> io::Result<()> {
         // A config finding has no tool: it is attached to the server instead.
         let subjects = if finding.subjects.is_empty() {
-            match &finding.server {
-                Some(server) => format!("  [{server}]"),
-                None => String::new(),
+            match (&finding.server, &finding.location) {
+                (Some(server), Some(at)) => format!("  [{server}:{}]", at.line),
+                (Some(server), None) => format!("  [{server}]"),
+                (None, _) => String::new(),
             }
         } else {
             let names: Vec<String> = finding.subjects.iter().map(ToString::to_string).collect();

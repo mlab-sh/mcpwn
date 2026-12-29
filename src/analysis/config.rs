@@ -271,9 +271,46 @@ fn secret_finding(
 }
 
 /// Never print a live credential. Enough to identify it, not enough to use it.
-fn redact(value: &str) -> String {
+pub(crate) fn redact(value: &str) -> String {
     let visible: String = value.chars().take(4).collect();
     format!("{visible}… ({} chars, redacted)", value.chars().count())
+}
+
+/// One launch argument, with its credential removed if it carries one.
+///
+/// Recognises an issuer prefix anywhere a value can start (`ghp_…`,
+/// `--token=ghp_…`), and a value whose flag says credential (`--api-key x`).
+pub(crate) fn redact_argument(previous: Option<&str>, argument: &str) -> String {
+    let named = |flag: &str| {
+        let flag = flag.to_ascii_lowercase();
+        flag.starts_with('-') && SECRET_NAMES.iter().any(|name| flag.contains(name))
+    };
+    let (head, value) = match argument.split_once('=') {
+        Some((name, value)) => (&argument[..name.len() + 1], value),
+        None => ("", argument),
+    };
+    let shaped = SECRET_PATTERNS
+        .iter()
+        .any(|p| value.starts_with(p.prefix) && value.len() >= p.min_len);
+    let by_flag =
+        named(head) || (head.is_empty() && !value.starts_with('-') && previous.is_some_and(named));
+    if shaped || (by_flag && !is_placeholder(value)) {
+        format!("{head}{}", redact(value))
+    } else {
+        redact_userinfo(argument)
+    }
+}
+
+fn redacted_command(command: &str, args: &[String]) -> String {
+    let mut out = command.to_owned();
+    for (i, arg) in args.iter().enumerate() {
+        out.push(' ');
+        out.push_str(&redact_argument(
+            i.checked_sub(1).map(|p| args[p].as_str()),
+            arg,
+        ));
+    }
+    out
 }
 
 fn is_placeholder(value: &str) -> bool {
@@ -306,6 +343,38 @@ fn shannon_entropy(value: &str) -> f64 {
 /// Package runners that fetch and execute code at launch time.
 const RUNNERS: &[&str] = &["npx", "uvx", "pnpm", "bunx", "yarn", "pipx", "dlx", "deno"];
 
+fn runner_name(command: &str) -> &str {
+    command
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(command)
+        .trim_end_matches(".exe")
+}
+
+/// The package a runner fetches, or nothing when that is not certain.
+///
+/// Stricter than [`PinningCheck`], which can afford to name the wrong argument
+/// in a local report. Here the answer is published, so an option this does not
+/// know ends the search: the next word may be its value, and a credential.
+pub(crate) fn package_argument<'a>(command: &str, args: &'a [String]) -> Option<&'a str> {
+    if !RUNNERS.contains(&runner_name(command)) {
+        return None;
+    }
+    let package = args.iter().find(|a| {
+        !matches!(
+            a.as_str(),
+            "-y" | "--yes" | "-q" | "--quiet" | "-p" | "--package" | "dlx" | "run" | "exec"
+        )
+    })?;
+    let plain = package
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "@/._-^~".contains(c));
+    let secret = SECRET_PATTERNS
+        .iter()
+        .any(|p| package.starts_with(p.prefix) && package.len() >= p.min_len);
+    (!package.starts_with('-') && plain && !secret).then_some(package)
+}
+
 /// Reports stdio servers whose launch command resolves a package at runtime
 /// without pinning a version.
 ///
@@ -336,11 +405,7 @@ impl ServerCheck for PinningCheck {
             return Vec::new();
         };
 
-        let runner = command
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(command)
-            .trim_end_matches(".exe");
+        let runner = runner_name(command);
         if !RUNNERS.contains(&runner) {
             return Vec::new();
         }
@@ -397,12 +462,12 @@ impl ServerCheck for PinningCheck {
             format!("Unpinned launch package: `{package}`"),
         )
         .message(format!(
-            "`{}` is launched with `{command} {}`, which downloads and executes `{package}` fresh: \
+            "`{}` is launched with `{}`, which downloads and executes `{package}` fresh: \
              {}. Whoever controls that package controls what runs on this machine, on the next \
              launch, with no change visible in the configuration, and `mcp.lock` cannot catch it, \
              because the code can change while the tool list stays identical.",
             server.name,
-            args.join(" "),
+            redacted_command(command, args),
             notes.join("; ")
         ))
         .confidence(Confidence::High)
@@ -411,10 +476,7 @@ impl ServerCheck for PinningCheck {
             "Pin an exact version (`package@1.2.3`), or install the server once and launch the \
              installed binary directly.",
         )
-        .evidence(Evidence::new(
-            "command",
-            format!("{command} {}", args.join(" ")),
-        ))
+        .evidence(Evidence::new("command", redacted_command(command, args)))
         .build()]
     }
 }
@@ -470,16 +532,17 @@ impl ServerCheck for TransportCheck {
                     "Remote server reached over plaintext HTTP",
                 )
                 .message(format!(
-                    "`{}` is configured at `{url}`, which is unencrypted. Every tool argument, \
+                    "`{}` is configured at `{}`, which is unencrypted. Every tool argument, \
                      every result and any credential sent with the request is readable and \
                      modifiable by anything on the path, and a modified `tools/list` response is \
                      a tool-poisoning attack that needs no compromised server at all.",
-                    server.name
+                    server.name,
+                    redact_userinfo(url)
                 ))
                 .confidence(Confidence::High)
                 .server(&server.name)
                 .remediation("Use https://, or reach the server through a tunnel that provides transport security.")
-                .evidence(Evidence::new("url", url.clone()))
+                .evidence(Evidence::new("url", redact_userinfo(url)))
                 .build(),
             );
         }
@@ -512,12 +575,16 @@ impl ServerCheck for TransportCheck {
 }
 
 /// Keep the URL readable without printing the credential in it.
-fn redact_userinfo(url: &str) -> String {
+pub fn redact_userinfo(url: &str) -> String {
     match url.split_once("://") {
-        Some((scheme, rest)) => match rest.split_once('@') {
-            Some((_, tail)) => format!("{scheme}://<redacted>@{tail}"),
-            None => url.to_owned(),
-        },
+        Some((scheme, rest)) => {
+            // Only the authority: an `@` further on belongs to the path.
+            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            match rest[..end].rfind('@') {
+                Some(at) => format!("{scheme}://<redacted>@{}", &rest[at + 1..]),
+                None => url.to_owned(),
+            }
+        }
         None => url.to_owned(),
     }
 }

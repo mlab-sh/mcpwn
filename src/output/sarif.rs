@@ -175,7 +175,13 @@ fn locations(finding: &Finding) -> Vec<Value> {
         .or_else(|| finding.server.clone())
         .unwrap_or_else(|| "(environment)".to_owned());
 
-    let mut location = artifact_location(&server);
+    let mut location = match &finding.location {
+        Some(at) => json!({
+            "artifactLocation": { "uri": at.path.replace('%', "%25").replace(' ', "%20"), "uriBaseId": "%SRCROOT%" },
+            "region": { "startLine": at.line },
+        }),
+        None => artifact_location(&server),
+    };
     if let Some(span) = finding.evidence.iter().find_map(|e| e.span) {
         location["region"] = json!({
             "byteOffset": span.start,
@@ -210,7 +216,13 @@ fn uri_for(server: &str) -> String {
 /// Stable across runs, distinct per (rule, scope, title).
 fn fingerprint(finding: &Finding) -> String {
     let scope = finding.scope().unwrap_or_default();
-    format!("{}:{}:{}", finding.id, scope, finding.title)
+    let base = format!("{}:{}:{}", finding.id, scope, finding.title);
+    match (&finding.location, finding.evidence.last()) {
+        // Several findings of one rule can share a file. The text tells them
+        // apart, and unlike the line number it survives an edit further up.
+        (Some(_), Some(evidence)) => format!("{base}:{}", evidence.excerpt),
+        _ => base,
+    }
 }
 
 /// SARIF has four levels; `Low` and `Info` both collapse to `note`.

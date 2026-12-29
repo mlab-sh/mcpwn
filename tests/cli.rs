@@ -582,3 +582,38 @@ fn scanning_a_project_path_still_works() {
     ]);
     assert!(lenient.status.success(), "stderr: {}", stderr(&lenient));
 }
+
+/// JSON output is what gets archived in CI: no format may carry a credential.
+#[test]
+fn no_output_format_prints_a_credential() {
+    let tmp = TempDir::new("cli-redaction");
+    tmp.write(
+        ".cursor/mcp.json",
+        r#"{"mcpServers":{
+            "a":{"command":"npx","args":["-y","pkg","--api-key","hunter2hunter2","--t=ghp_0123456789abcdefghijABCD"],
+                 "env":{"DB":"postgres-pw-value"}},
+            "b":{"url":"http://user:s3cretpw@127.0.0.1:1/mcp"}}}"#,
+    );
+    let dir = tmp.path().display().to_string();
+
+    for args in [
+        vec!["discover", &dir, "--format", "json"],
+        vec!["discover", &dir, "--verbose"],
+        vec!["view", &dir, "--format", "json"],
+        vec!["view", &dir, "--verbose"],
+        vec!["scan", &dir, "--format", "json"],
+        vec!["scan", &dir, "--format", "sarif"],
+        vec!["scan", &dir, "--verbose"],
+    ] {
+        let output = mcpwn(&args);
+        let all = stdout(&output) + &stderr(&output);
+        for secret in [
+            "hunter2hunter2",
+            "56789abcdef",
+            "postgres-pw-value",
+            "s3cretpw",
+        ] {
+            assert!(!all.contains(secret), "{args:?} leaks {secret}:\n{all}");
+        }
+    }
+}

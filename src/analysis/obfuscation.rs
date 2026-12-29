@@ -56,7 +56,7 @@ pub fn severity(kind: NoteKind) -> Severity {
     }
 }
 
-fn title(kind: NoteKind) -> &'static str {
+pub(crate) fn title(kind: NoteKind) -> &'static str {
     match kind {
         NoteKind::TagCharacter => "Hidden text encoded as Unicode tag characters",
         NoteKind::InvisibleCharacter => "Invisible characters",
@@ -67,7 +67,7 @@ fn title(kind: NoteKind) -> &'static str {
     }
 }
 
-fn statement(kind: NoteKind) -> &'static str {
+pub(crate) fn statement(kind: NoteKind) -> &'static str {
     match kind {
         NoteKind::TagCharacter => {
             "these codepoints mirror printable ASCII but render as nothing, so the text they \
@@ -96,7 +96,7 @@ fn statement(kind: NoteKind) -> &'static str {
     }
 }
 
-fn remediation(kind: NoteKind) -> &'static str {
+pub(crate) fn remediation(kind: NoteKind) -> &'static str {
     match kind {
         NoteKind::TagCharacter => {
             "Read the decoded text below and treat this server as hostile until it is explained."

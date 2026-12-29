@@ -213,6 +213,29 @@ role as evidence.
 Missing any one role means no finding. Source and sink with **no ingest** is not
 a flow: without untrusted content entering, nothing steers the agent into it.
 
+## Skills
+
+`mcpwn skill` works on files instead of a server, line by line, each line joined
+to the next so that a wrapped phrase still matches. Three decisions keep healthy
+skills out of the high severities:
+
+* **Where the text sits decides what it means.** An order to ignore earlier
+  instructions is high in a comment or in plain prose, and medium in quotation
+  marks or a code block, where a skill about prompt injection puts its examples.
+* **A documented command is not a script.** `curl … | sh` is high in a script and
+  medium in a document, an `echo` or a comment. It is high again over plain http,
+  or with the `!` syntax that runs while the skill loads.
+* **Invisible characters have ordinary uses.** Joiners inside emoji and Persian
+  or Hindi words, the tag characters of the Scottish flag and a leading
+  byte-order mark are not reported.
+
+A download followed by its execution is tracked by name within one file:
+variables and file names filled from the network are remembered, and running one
+of them is the finding. Splitting the two across files defeats it.
+
+What was not read is reported as `MCPWN-SKL-007`: compiled programs, links,
+binary data, and anything past the limits (1 MiB a file, 2,000 files, 16 levels).
+
 ## Reconnaissance
 
 Six checks behind `--probe`, all read-only, none calling a tool. Two of them
