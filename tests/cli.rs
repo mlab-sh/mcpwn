@@ -592,6 +592,8 @@ fn no_output_format_prints_a_credential() {
         r#"{"mcpServers":{
             "a":{"command":"npx","args":["-y","pkg","--api-key","hunter2hunter2","--t=ghp_0123456789abcdefghijABCD"],
                  "env":{"DB":"postgres-pw-value"}},
+            "first":{"command":"npx","args":["--token","firstsecret","pkg"],"env":{"PIN":"9173"}},
+            "git":{"command":"npx","args":["-y","git+https://gitsecret@github.com/a/b"]},
             "b":{"url":"http://user:s3cretpw@127.0.0.1:1/mcp"}}}"#,
     );
     let dir = tmp.path().display().to_string();
@@ -604,6 +606,9 @@ fn no_output_format_prints_a_credential() {
         vec!["scan", &dir, "--format", "json"],
         vec!["scan", &dir, "--format", "sarif"],
         vec!["scan", &dir, "--verbose"],
+        vec!["discover", &dir],
+        vec!["view", &dir],
+        vec!["scan", &dir],
     ] {
         let output = mcpwn(&args);
         let all = stdout(&output) + &stderr(&output);
@@ -612,6 +617,9 @@ fn no_output_format_prints_a_credential() {
             "56789abcdef",
             "postgres-pw-value",
             "s3cretpw",
+            "firstsecret",
+            "gitsecret",
+            "9173",
         ] {
             assert!(!all.contains(secret), "{args:?} leaks {secret}:\n{all}");
         }

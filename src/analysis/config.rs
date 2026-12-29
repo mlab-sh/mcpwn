@@ -272,8 +272,11 @@ fn secret_finding(
 
 /// Never print a live credential. Enough to identify it, not enough to use it.
 pub(crate) fn redact(value: &str) -> String {
-    let visible: String = value.chars().take(4).collect();
-    format!("{visible}… ({} chars, redacted)", value.chars().count())
+    let count = value.chars().count();
+    // Four characters identify a token by its prefix. Of a short password they
+    // would be most of it.
+    let visible: String = value.chars().take(if count < 16 { 0 } else { 4 }).collect();
+    format!("{visible}… ({count} chars, redacted)")
 }
 
 /// One launch argument, with its credential removed if it carries one.
@@ -410,8 +413,13 @@ impl ServerCheck for PinningCheck {
             return Vec::new();
         }
 
-        // The package specifier is the first argument that is not a flag.
-        let Some(package) = args.iter().find(|a| !a.starts_with('-')) else {
+        // The package specifier is the first argument that is neither a flag nor
+        // a credential given to one: naming that would print it.
+        let Some(package) = args.iter().enumerate().find_map(|(i, a)| {
+            let previous = i.checked_sub(1).map(|p| args[p].as_str());
+            let shown = redact_userinfo(a);
+            (!a.starts_with('-') && redact_argument(previous, a) == shown).then_some(shown)
+        }) else {
             return Vec::new();
         };
 
