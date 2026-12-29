@@ -2,26 +2,26 @@
 class Mcpwn < Formula
   desc "Security scanner for MCP servers. Flags dangerous tool definitions, hidden instructions, cross-server exfiltration chains, and servers that changed after you approved them"
   homepage "https://github.com/mlab-sh/mcpwn"
-  version "1.0.1"
+  version "1.1.0"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/mlab-sh/mcpwn/releases/download/v#{version}/mcpwn-#{version}-aarch64-apple-darwin.tar.gz"
-      sha256 "1e9988425df179b5badb1b0e25013b55b5ec80ae8f1076ccc84e3fc91aa04424"
+      sha256 "3ea7a986acc7af60c497a6f4acf69d20b6ae898439e77486b4c0f2e213b21b4b"
     else
       url "https://github.com/mlab-sh/mcpwn/releases/download/v#{version}/mcpwn-#{version}-x86_64-apple-darwin.tar.gz"
-      sha256 "28b48a4fc1614bf564fd535a27a49e0956b998c04926058fb3080227f6ed69e4"
+      sha256 "44234bb2aebb7cf6f808c64107c05f7622ad5dae3d08c748c7d72761740595b0"
     end
   end
 
   on_linux do
     if Hardware::CPU.intel?
       url "https://github.com/mlab-sh/mcpwn/releases/download/v#{version}/mcpwn-#{version}-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "8707d1f64c10c5f6bf2647d1426c785970a99751d4cc9a11cde6c738080d6115"
+      sha256 "101300fb619a95a48b42a1f039330e8bb826675e5e088491e9e6d8028112b53a"
     elsif Hardware::CPU.arm?
       url "https://github.com/mlab-sh/mcpwn/releases/download/v#{version}/mcpwn-#{version}-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "c0192f0eb4d6d2a77a4a41de1042825e07953ea731cde6cee9ace00a009c9579"
+      sha256 "38bee147fcbdeaae004c853ea635ef600bb6a67fca1979e2d414f83037b07876"
     end
   end
 
